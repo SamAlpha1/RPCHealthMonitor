@@ -54,6 +54,16 @@ Change the stale-block threshold:
 python rpc_health.py https://ethereum-rpc.publicnode.com --stale-seconds 300
 ```
 
+## Chain and clock validation
+
+Optional chain pinning and future-clock-skew detection are supported. For example, require Ethereum mainnet (chain ID 1) and reject timestamps more than 15 seconds ahead:
+
+```bash
+python rpc_health.py https://ethereum-rpc.publicnode.com --expected-chain-id 1 --max-future-seconds 15
+```
+
+A future-dated latest block is reported unhealthy instead of being silently treated as age zero. CI tests Python 3.11, 3.12, and 3.13.
+
 ## Exit codes
 
 - `0`: every endpoint passed
