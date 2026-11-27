@@ -22,7 +22,13 @@ def rpc_call(url: str, method: str, params: list[Any], timeout: float) -> Any:
     return body.get("result")
 
 
-def check_endpoint(url: str, stale_seconds: int, timeout: float) -> dict[str, Any]:
+def check_endpoint(
+    url: str,
+    stale_seconds: int,
+    timeout: float,
+    expected_chain_id: int | None = None,
+    max_future_seconds: int = 30,
+) -> dict[str, Any]:
     started = time.perf_counter()
     try:
         chain_id = int(rpc_call(url, "eth_chainId", [], timeout), 16)
@@ -30,9 +36,16 @@ def check_endpoint(url: str, stale_seconds: int, timeout: float) -> dict[str, An
         block_number = int(block_hex, 16)
         block = rpc_call(url, "eth_getBlockByNumber", [block_hex, False], timeout)
         block_ts = int(block["timestamp"], 16)
-        age = max(0, int(time.time() - block_ts))
+        age = int(time.time() - block_ts)
         latency_ms = round((time.perf_counter() - started) * 1000, 1)
-        healthy = age <= stale_seconds
+        reason = None
+        if age > stale_seconds:
+            reason = f"latest block is stale ({age}s > {stale_seconds}s)"
+        elif age < -max_future_seconds:
+            reason = f"latest block timestamp is {-age}s in the future"
+        elif expected_chain_id is not None and chain_id != expected_chain_id:
+            reason = f"chain ID mismatch (expected {expected_chain_id}, got {chain_id})"
+        healthy = reason is None
         return {
             "url": url,
             "healthy": healthy,
@@ -41,7 +54,7 @@ def check_endpoint(url: str, stale_seconds: int, timeout: float) -> dict[str, An
             "block_time_utc": datetime.fromtimestamp(block_ts, tz=timezone.utc).isoformat(),
             "block_age_seconds": age,
             "latency_ms": latency_ms,
-            "error": None,
+            "error": reason,
         }
     except Exception as exc:  # noqa: BLE001
         return {
@@ -61,6 +74,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("urls", nargs="*", help="RPC URLs. If omitted, RPC_URLS is used.")
     parser.add_argument("--stale-seconds", type=int, default=180, help="Maximum acceptable latest-block age.")
     parser.add_argument("--timeout", type=float, default=10.0, help="HTTP timeout per RPC call in seconds.")
+    parser.add_argument("--expected-chain-id", type=int, help="Fail endpoints that report a different chain ID.")
+    parser.add_argument("--max-future-seconds", type=int, default=30, help="Maximum accepted future block timestamp skew.")
     parser.add_argument("--json", action="store_true", help="Print JSON instead of a table.")
     return parser.parse_args()
 
@@ -72,8 +87,17 @@ def main() -> int:
         urls = [item.strip() for item in os.getenv("RPC_URLS", "").split(",") if item.strip()]
     if not urls:
         raise SystemExit("Provide at least one RPC URL or set RPC_URLS.")
+    if args.timeout <= 0:
+        raise SystemExit("--timeout must be greater than zero.")
+    if args.stale_seconds < 0 or args.max_future_seconds < 0:
+        raise SystemExit("Block age thresholds must be zero or greater.")
+    if args.expected_chain_id is not None and args.expected_chain_id < 0:
+        raise SystemExit("--expected-chain-id must be zero or greater.")
 
-    results = [check_endpoint(url, args.stale_seconds, args.timeout) for url in urls]
+    results = [
+        check_endpoint(url, args.stale_seconds, args.timeout, args.expected_chain_id, args.max_future_seconds)
+        for url in urls
+    ]
     if args.json:
         print(json.dumps(results, indent=2))
     else:
