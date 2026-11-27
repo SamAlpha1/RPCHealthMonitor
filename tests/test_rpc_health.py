@@ -1,0 +1,52 @@
+import unittest
+from unittest.mock import patch
+
+import rpc_health
+
+
+class RPCHealthTests(unittest.TestCase):
+    def _rpc(self, chain_id=1, timestamp=1000):
+        def fake(_url, method, _params, _timeout):
+            if method == "eth_chainId":
+                return hex(chain_id)
+            if method == "eth_blockNumber":
+                return "0x10"
+            if method == "eth_getBlockByNumber":
+                return {"timestamp": hex(timestamp)}
+            raise AssertionError(method)
+        return fake
+
+    def test_healthy_endpoint(self):
+        with patch.object(rpc_health, "rpc_call", side_effect=self._rpc()), patch.object(rpc_health.time, "time", return_value=1100):
+            result = rpc_health.check_endpoint("https://rpc.invalid", 180, 2, expected_chain_id=1)
+        self.assertTrue(result["healthy"])
+        self.assertEqual(result["block_age_seconds"], 100)
+        self.assertIsNone(result["error"])
+
+    def test_rejects_stale_block(self):
+        with patch.object(rpc_health, "rpc_call", side_effect=self._rpc()), patch.object(rpc_health.time, "time", return_value=1300):
+            result = rpc_health.check_endpoint("https://rpc.invalid", 180, 2)
+        self.assertFalse(result["healthy"])
+        self.assertIn("stale", result["error"])
+
+    def test_rejects_future_timestamp_beyond_skew(self):
+        with patch.object(rpc_health, "rpc_call", side_effect=self._rpc(timestamp=1000)), patch.object(rpc_health.time, "time", return_value=900):
+            result = rpc_health.check_endpoint("https://rpc.invalid", 180, 2, max_future_seconds=30)
+        self.assertFalse(result["healthy"])
+        self.assertIn("future", result["error"])
+
+    def test_rejects_wrong_chain_id(self):
+        with patch.object(rpc_health, "rpc_call", side_effect=self._rpc(chain_id=5)), patch.object(rpc_health.time, "time", return_value=1100):
+            result = rpc_health.check_endpoint("https://rpc.invalid", 180, 2, expected_chain_id=1)
+        self.assertFalse(result["healthy"])
+        self.assertIn("chain ID mismatch", result["error"])
+
+    def test_rpc_failure_is_reported_as_unhealthy(self):
+        with patch.object(rpc_health, "rpc_call", side_effect=TimeoutError("timed out")):
+            result = rpc_health.check_endpoint("https://rpc.invalid", 180, 2)
+        self.assertFalse(result["healthy"])
+        self.assertIn("timed out", result["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()
