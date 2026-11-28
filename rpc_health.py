@@ -113,7 +113,7 @@ def check_endpoint(
             "block_time_utc": None,
             "block_age_seconds": None,
             "latency_ms": round((time.perf_counter() - started) * 1000, 1),
-            "error": str(exc),
+            "error": str(exc).replace(url, safe_url(url)),
         }
 
 
