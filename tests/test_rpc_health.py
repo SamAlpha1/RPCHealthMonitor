@@ -70,6 +70,32 @@ class RPCHealthTests(unittest.TestCase):
             "https://rpc.example/",
         )
 
+    def test_failure_result_redacts_provider_credentials(self):
+        endpoint = "https://rpc.example/secret/path?token=private"
+        with patch.object(rpc_health, "rpc_call", side_effect=RuntimeError(endpoint)):
+            result = rpc_health.check_endpoint(endpoint, 180, 2)
+        self.assertEqual(result["url"], "https://rpc.example/")
+        self.assertNotIn("private", result["error"])
+        self.assertIn("https://rpc.example/", result["error"])
+
+    def test_safe_url_handles_malformed_port_without_leaking_path(self):
+        self.assertEqual(
+            rpc_health.safe_url("https://rpc.example:bad/private?token=secret"),
+            "https://rpc.example/",
+        )
+
+    def test_main_rejects_nonfinite_timeout(self):
+        from argparse import Namespace
+        for timeout in (float("nan"), float("inf"), 0):
+            args = Namespace(urls=["https://rpc.invalid"], timeout=timeout,
+                             stale_seconds=180, max_future_seconds=30,
+                             expected_chain_id=None, json=True)
+            with self.subTest(timeout=timeout), patch.object(
+                rpc_health, "parse_args", return_value=args
+            ):
+                with self.assertRaisesRegex(SystemExit, "finite number"):
+                    rpc_health.main()
+
     def test_healthy_endpoint(self):
         with patch.object(rpc_health, "rpc_call", side_effect=self._rpc()), patch.object(rpc_health.time, "time", return_value=1100):
             result = rpc_health.check_endpoint("https://rpc.invalid", 180, 2, expected_chain_id=1)
