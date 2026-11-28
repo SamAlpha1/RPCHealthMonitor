@@ -13,6 +13,24 @@ from typing import Any
 from urllib import parse, request
 
 
+def parse_quantity(value: Any, field: str) -> int:
+    """Parse a canonical JSON-RPC QUANTITY value."""
+    import re
+
+    if not isinstance(value, str) or re.fullmatch(r"0x(?:0|[1-9a-fA-F][0-9a-fA-F]*)", value) is None:
+        raise ValueError(f"{field} must be a valid 0x-prefixed JSON-RPC quantity")
+    return int(value[2:], 16)
+
+
+def safe_url(url: str) -> str:
+    """Hide path, query, and fragment data that may contain provider credentials."""
+    parsed = parse.urlsplit(url)
+    host = parsed.hostname or ""
+    if parsed.port is not None:
+        host = f"{host}:{parsed.port}"
+    return parse.urlunsplit((parsed.scheme, host, "/", "", ""))
+
+
 def rpc_call(url: str, method: str, params: list[Any], timeout: float) -> Any:
     parsed_url = parse.urlsplit(url)
     if parsed_url.scheme not in {"http", "https"} or not parsed_url.hostname:
@@ -53,11 +71,13 @@ def check_endpoint(
 ) -> dict[str, Any]:
     started = time.perf_counter()
     try:
-        chain_id = int(rpc_call(url, "eth_chainId", [], timeout), 16)
+        chain_id = parse_quantity(rpc_call(url, "eth_chainId", [], timeout), "eth_chainId")
         block_hex = rpc_call(url, "eth_blockNumber", [], timeout)
-        block_number = int(block_hex, 16)
+        block_number = parse_quantity(block_hex, "eth_blockNumber")
         block = rpc_call(url, "eth_getBlockByNumber", [block_hex, False], timeout)
-        block_ts = int(block["timestamp"], 16)
+        if not isinstance(block, dict) or "timestamp" not in block:
+            raise ValueError("eth_getBlockByNumber returned a malformed block")
+        block_ts = parse_quantity(block["timestamp"], "block timestamp")
         age = int(time.time() - block_ts)
         latency_ms = round((time.perf_counter() - started) * 1000, 1)
         reason = None
@@ -69,7 +89,7 @@ def check_endpoint(
             reason = f"chain ID mismatch (expected {expected_chain_id}, got {chain_id})"
         healthy = reason is None
         return {
-            "url": url,
+            "url": safe_url(url),
             "healthy": healthy,
             "chain_id": chain_id,
             "block_number": block_number,
