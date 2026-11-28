@@ -16,6 +16,45 @@ class RPCHealthTests(unittest.TestCase):
             raise AssertionError(method)
         return fake
 
+
+    def test_rpc_call_rejects_invalid_envelope(self):
+        import json
+        response = unittest.mock.MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps(
+            {"jsonrpc": "1.0", "id": 1, "result": "0x1"}
+        ).encode()
+        with patch.object(rpc_health.request, "urlopen", return_value=response):
+            with self.assertRaisesRegex(RuntimeError, "envelope"):
+                rpc_health.rpc_call("https://rpc.invalid", "eth_chainId", [], 2)
+
+    def test_rpc_call_rejects_missing_result(self):
+        import json
+        response = unittest.mock.MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps(
+            {"jsonrpc": "2.0", "id": 1}
+        ).encode()
+        with patch.object(rpc_health.request, "urlopen", return_value=response):
+            with self.assertRaisesRegex(RuntimeError, "missing result"):
+                rpc_health.rpc_call("https://rpc.invalid", "eth_chainId", [], 2)
+
+    def test_rpc_call_rejects_malformed_error(self):
+        import json
+        response = unittest.mock.MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps(
+            {"jsonrpc": "2.0", "id": 1, "error": "invalid"}
+        ).encode()
+        with patch.object(rpc_health.request, "urlopen", return_value=response):
+            with self.assertRaisesRegex(RuntimeError, "error object"):
+                rpc_health.rpc_call("https://rpc.invalid", "eth_chainId", [], 2)
+
+    def test_rpc_call_rejects_unsafe_urls_and_timeouts(self):
+        for url in ("file:///tmp/rpc", "https://user:secret@rpc.invalid"):
+            with self.subTest(url=url), self.assertRaisesRegex(ValueError, "RPC URL"):
+                rpc_health.rpc_call(url, "eth_chainId", [], 2)
+        for timeout in (0, -1, float("nan"), float("inf"), True):
+            with self.subTest(timeout=timeout), self.assertRaisesRegex(ValueError, "timeout"):
+                rpc_health.rpc_call("https://rpc.invalid", "eth_chainId", [], timeout)
+
     def test_healthy_endpoint(self):
         with patch.object(rpc_health, "rpc_call", side_effect=self._rpc()), patch.object(rpc_health.time, "time", return_value=1100):
             result = rpc_health.check_endpoint("https://rpc.invalid", 180, 2, expected_chain_id=1)
