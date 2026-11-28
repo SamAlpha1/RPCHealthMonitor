@@ -26,8 +26,14 @@ def safe_url(url: str) -> str:
     """Hide path, query, and fragment data that may contain provider credentials."""
     parsed = parse.urlsplit(url)
     host = parsed.hostname or ""
-    if parsed.port is not None:
-        host = f"{host}:{parsed.port}"
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    if port is not None:
+        host = f"{host}:{port}"
     return parse.urlunsplit((parsed.scheme, host, "/", "", ""))
 
 
@@ -100,7 +106,7 @@ def check_endpoint(
         }
     except Exception as exc:  # noqa: BLE001
         return {
-            "url": url,
+            "url": safe_url(url),
             "healthy": False,
             "chain_id": None,
             "block_number": None,
@@ -129,8 +135,8 @@ def main() -> int:
         urls = [item.strip() for item in os.getenv("RPC_URLS", "").split(",") if item.strip()]
     if not urls:
         raise SystemExit("Provide at least one RPC URL or set RPC_URLS.")
-    if args.timeout <= 0:
-        raise SystemExit("--timeout must be greater than zero.")
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        raise SystemExit("--timeout must be a finite number greater than zero.")
     if args.stale_seconds < 0 or args.max_future_seconds < 0:
         raise SystemExit("Block age thresholds must be zero or greater.")
     if args.expected_chain_id is not None and args.expected_chain_id < 0:
