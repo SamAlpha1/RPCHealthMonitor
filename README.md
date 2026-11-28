@@ -1,18 +1,19 @@
 # RPC Health Monitor
 
-A lightweight command-line health checker for EVM-compatible JSON-RPC endpoints.
+[![CI](https://github.com/SamAlpha1/RPCHealthMonitor/actions/workflows/ci.yml/badge.svg)](https://github.com/SamAlpha1/RPCHealthMonitor/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-It measures RPC latency, chain ID, latest block height, and latest-block age so operators can quickly spot slow, stale, or unavailable endpoints.
+A lightweight, read-only command-line health checker for EVM-compatible JSON-RPC endpoints. It measures request latency, verifies chain identity, checks the latest block, and detects stale or future-dated block timestamps.
 
 ## Features
 
-- Checks one or many EVM JSON-RPC URLs
-- Measures request latency
-- Reads `eth_chainId` and `eth_blockNumber`
-- Checks latest block timestamp and reports block age
-- Fails with a non-zero exit code when an endpoint is unavailable or stale
-- Human-readable and JSON output
-- Standard-library only: no third-party Python packages
+- Check one or multiple EVM JSON-RPC endpoints in one invocation
+- Measure end-to-end latency for the three required RPC calls
+- Read chain ID, latest block number, and latest block timestamp
+- Enforce an expected chain ID and configurable stale/future-clock thresholds
+- Emit human-readable output or structured JSON for scripts and monitoring
+- Bound response bodies to 1 MiB and sanitize endpoint URLs in reports
+- Standard-library only; no third-party Python runtime dependencies
 
 ## Requirements
 
@@ -42,36 +43,65 @@ export RPC_URLS="https://ethereum-rpc.publicnode.com,https://eth.llamarpc.com"
 python rpc_health.py
 ```
 
-JSON output:
+## Operational checks
+
+Require Ethereum mainnet (chain ID 1), reject blocks older than five minutes, and allow at most 15 seconds of future clock skew:
 
 ```bash
-python rpc_health.py https://ethereum-rpc.publicnode.com --json
+python rpc_health.py https://ethereum-rpc.publicnode.com \
+  --expected-chain-id 1 \
+  --stale-seconds 300 \
+  --max-future-seconds 15 \
+  --timeout 8
 ```
 
-Change the stale-block threshold:
+A future-dated latest block is unhealthy; it is never silently clamped to age zero. Invalid thresholds and non-finite/non-positive timeouts are rejected before network requests.
+
+## JSON output
+
+Use `--json` for automation:
 
 ```bash
-python rpc_health.py https://ethereum-rpc.publicnode.com --stale-seconds 300
+python rpc_health.py https://ethereum-rpc.publicnode.com --expected-chain-id 1 --json
 ```
 
-## Chain and clock validation
+Each endpoint produces one object with a stable set of fields:
 
-Optional chain pinning and future-clock-skew detection are supported. For example, require Ethereum mainnet (chain ID 1) and reject timestamps more than 15 seconds ahead:
-
-```bash
-python rpc_health.py https://ethereum-rpc.publicnode.com --expected-chain-id 1 --max-future-seconds 15
+```json
+[
+  {
+    "url": "https://ethereum-rpc.publicnode.com/",
+    "healthy": true,
+    "chain_id": 1,
+    "block_number": 21000000,
+    "block_time_utc": "2024-07-01T12:00:00+00:00",
+    "block_age_seconds": 12,
+    "latency_ms": 84.6,
+    "error": null
+  }
+]
 ```
 
-A future-dated latest block is reported unhealthy instead of being silently treated as age zero. CI tests Python 3.11, 3.12, and 3.13.
+The values above are illustrative, not a live service measurement. Endpoint paths, query strings, and fragments are intentionally omitted from the reported URL because RPC providers sometimes place credentials in those components.
 
 ## Exit codes
 
 - `0`: every endpoint passed
-- `2`: at least one endpoint failed or returned a stale latest block
+- `2`: at least one endpoint failed, returned a stale/future block, or reported an unexpected chain ID
+- Invalid command-line configuration exits before endpoint checks
 
-## Notes
+## Development and tests
 
-This utility only performs read-only JSON-RPC calls. It never needs a wallet, seed phrase, or private key.
+```bash
+python -m unittest discover -s tests -v
+python -m py_compile rpc_health.py
+```
+
+CI tests Python 3.11, 3.12, and 3.13. Tests use mocked JSON-RPC responses; they do not depend on public RPC availability.
+
+## Security and scope
+
+This utility only performs read-only JSON-RPC calls. It never needs a wallet, seed phrase, or private key. It does not submit transactions or guarantee endpoint correctness; a healthy response only confirms that the endpoint passed the configured checks at the time of the request.
 
 ---
 
