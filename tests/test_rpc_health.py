@@ -55,6 +55,21 @@ class RPCHealthTests(unittest.TestCase):
             with self.subTest(timeout=timeout), self.assertRaisesRegex(ValueError, "timeout"):
                 rpc_health.rpc_call("https://rpc.invalid", "eth_chainId", [], timeout)
 
+    def test_parse_quantity_rejects_malformed_rpc_values(self):
+        for value in (None, 16, "0x", "0x00", "10", "0xgg"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "quantity"):
+                rpc_health.parse_quantity(value, "block")
+
+    def test_parse_quantity_accepts_canonical_values(self):
+        self.assertEqual(rpc_health.parse_quantity("0x0", "block"), 0)
+        self.assertEqual(rpc_health.parse_quantity("0x10", "block"), 16)
+
+    def test_safe_url_redacts_provider_path_and_query(self):
+        self.assertEqual(
+            rpc_health.safe_url("https://rpc.example/secret/token?key=private#fragment"),
+            "https://rpc.example/",
+        )
+
     def test_healthy_endpoint(self):
         with patch.object(rpc_health, "rpc_call", side_effect=self._rpc()), patch.object(rpc_health.time, "time", return_value=1100):
             result = rpc_health.check_endpoint("https://rpc.invalid", 180, 2, expected_chain_id=1)
