@@ -37,6 +37,21 @@ class RPCHealthTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "missing result"):
                 rpc_health.rpc_call("https://rpc.invalid", "eth_chainId", [], 2)
 
+    def test_rpc_call_rejects_oversized_response(self):
+        response = unittest.mock.MagicMock()
+        response.__enter__.return_value.read.return_value = b"x" * (rpc_health.MAX_RESPONSE_BYTES + 1)
+        with patch.object(rpc_health.request, "urlopen", return_value=response):
+            with self.assertRaisesRegex(RuntimeError, "1 MiB safety limit"):
+                rpc_health.rpc_call("https://rpc.invalid", "eth_chainId", [], 2)
+
+    def test_rpc_call_reports_invalid_utf8_or_json(self):
+        for raw in (b"\\xff", b"not-json"):
+            response = unittest.mock.MagicMock()
+            response.__enter__.return_value.read.return_value = raw
+            with patch.object(rpc_health.request, "urlopen", return_value=response):
+                with self.subTest(raw=raw), self.assertRaisesRegex(RuntimeError, "invalid JSON"):
+                    rpc_health.rpc_call("https://rpc.invalid", "eth_chainId", [], 2)
+
     def test_rpc_call_rejects_malformed_error(self):
         import json
         response = unittest.mock.MagicMock()
